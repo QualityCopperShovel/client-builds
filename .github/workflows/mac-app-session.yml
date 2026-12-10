@@ -138,13 +138,13 @@ jobs:
           export RELAY_TOKEN="$token" DEADLINE=$(( $(date +%s) + MINUTES * 60 )) RELAY_LOG=evidence/relay.log
           nohup python3 workflow/scripts/mac-relay.py > evidence/relay-stdout.txt 2>&1 &
           echo $! > relay.pid
-          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8765 > "$RUNNER_TEMP/tunnel.log" 2>&1 &
-          url=""
-          for _ in $(seq 60); do
-            url=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/tunnel.log" | grep -v '^https://api\.' | head -1 || true)
-            [ -n "$url" ] && break; sleep 2
-          done
-          [ -n "$url" ] || { echo "tunnel gave no address"; exit 1; }
+          for _ in $(seq 30); do curl -fsS -m 2 http://127.0.0.1:8765/health | grep -q deadline && break; sleep 1; done
+          curl -fsS -m 2 http://127.0.0.1:8765/health | grep -q deadline || { echo "relay never answered /health"; exit 1; }
+          python3 workflow/scripts/start_quick_tunnel.py \
+            --local-url http://127.0.0.1:8765 --attempts 3 --wait-seconds 45 \
+            --url-file handoff/tunnel-url --pid-file tunnel.pid --log-dir "$RUNNER_TEMP/quick-tunnel" \
+            --diagnostics evidence/tunnel-diagnostics.log
+          url=$(cat handoff/tunnel-url)
           echo "::add-mask::$url"; echo "::add-mask::${url#https://}"
           # The runner's resolver caches the brand-new name's first miss; check through DNS over HTTPS.
           ok=""
@@ -181,4 +181,5 @@ jobs:
           path: |
             evidence/relay.log
             evidence/display.txt
+            evidence/tunnel-diagnostics.log
           retention-days: 7
