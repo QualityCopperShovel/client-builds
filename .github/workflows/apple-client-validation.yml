@@ -80,7 +80,8 @@ jobs:
           python3 "$GITHUB_WORKSPACE/workflow/scripts/run_with_timeout.py" 360 xcodebuild -project "${projects[0]}" -scheme "${projects[0]%.xcodeproj}" -destination 'generic/platform=iOS' -configuration Release CODE_SIGNING_ALLOWED=NO build
   simulator:
     runs-on: ${{ inputs.runner || 'macos-15' }}
-    timeout-minutes: 35
+    # Exceeds the summed step deadlines below (about 43 minutes), so a slow step fails with its own log.
+    timeout-minutes: 45
     steps:
       - name: Check out validation helpers
         uses: actions/checkout@v4
@@ -139,8 +140,10 @@ jobs:
           printf 'phase=%s elapsed_seconds=%s exit_code=0\n' "$phase" "$((SECONDS-started))" >> screenshots/simulator-discovery.txt
           phase=list-runtimes
           started=$SECONDS
-          # The first query starts CoreSimulatorService; allow startup, without retrying it.
-          bounded 120 "$simctl" list runtimes -j > screenshots/simulator-runtimes.json 2> screenshots/simulator-discovery-stderr.txt
+          # The first query starts CoreSimulatorService, which answers only after simdiskimaged has mounted
+          # every runtime volume on the image (23 here): 14 of 23 were mounted at 120 s in run 49035010004
+          # and all 23 just past 120 s in run 49953024184. Allow twice the slowest measured rate; no retry.
+          bounded 420 "$simctl" list runtimes -j > screenshots/simulator-runtimes.json 2> screenshots/simulator-discovery-stderr.txt
       - name: Start one simulator before compiling
         id: simulator
         working-directory: native-client

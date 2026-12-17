@@ -57,10 +57,12 @@ machine was compiling three times and migrating a simulator in sequence.
 
 Validation now runs two parallel jobs on the chosen standard runner. `core` builds
 package tests (720 s), runs them (300 s) and builds the Release device app (360 s),
-capped at 30 minutes. `simulator` starts the device, builds for testing (540 s,
-overlapping migration), waits for readiness (300 s), launches directly, runs UI
-tests (600 s) and keeps evidence, capped at 35 minutes. A run passes only when both
-jobs pass. When adding or lengthening a step, keep its job's sum under the cap.
+capped at 30 minutes. `simulator` discovers runtimes (30 s + 420 s), creates and
+boots the device (30 s + 60 s), builds for testing (540 s, overlapping migration),
+waits for readiness (300 s), installs (90 s + 30 s), runs UI tests (900 s) and keeps
+evidence (about 170 s), capped at 45 minutes. A run passes only when both jobs pass.
+When adding or lengthening a step, keep its job's sum under the cap;
+`tests/test_validation_budget.py` checks that sum against each cap.
 
 ## Simulator architecture
 
@@ -91,6 +93,25 @@ Start/end elapsed time, phase and status, stderr, memory and disk samples are
 retained. Any failed simulator job also captures process state and up to 200
 CoreSimulator service log lines, even before a device exists. These logs can
 distinguish tool lookup failure from a stalled service query on the next run.
+
+Runs [49035010004](https://github.com/QualityCopperShovel/client-builds/actions/runs/49035010004)
+(2026-12-12) and [49953024184](https://github.com/QualityCopperShovel/client-builds/actions/runs/49953024184)
+(2026-12-17) both hit that 120-second query bound on the standard macos-15 image
+with Xcode 26.3. The retained process state names the cause: `simdiskimaged` was
+still running at 90-97% CPU, and the disk sample taken after the deadline showed
+the runtime volumes it mounts under `/Library/Developer/CoreSimulator/Volumes`
+appearing during the query, 14 of 23 after 120 seconds in the first run and all
+23 just past 120 seconds in the second. The image carries 16 runtimes (iOS, tvOS,
+watchOS and visionOS) as separate disk images, and the first CoreSimulator query
+answers only once every one is mounted. Earlier runs on the same image answered
+in 4 and 30 seconds, so some machines start with the volumes already mounted.
+This is runner image startup work, not a source or tooling fault.
+
+The cold-start query bound is now 420 seconds: twice the slowest measured rate
+(23 volumes at 8.6 seconds each), with the 30-second tool lookup, single attempt,
+fixed iOS 18.6 runtime and retained evidence unchanged. The simulator job cap rises
+from 35 to 45 minutes so that it still exceeds the summed step deadlines. This
+accommodates the measured mount time; it does not shorten it.
 
 ## Simulator app startup
 
