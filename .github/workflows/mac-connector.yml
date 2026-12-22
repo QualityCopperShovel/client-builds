@@ -79,7 +79,8 @@ jobs:
             bounded 1000 xcrun notarytool submit "$1" --key "$key" --key-id "$KEY_ID" --issuer "$ISSUER" --wait --timeout 15m
           }
           staple() { for try in 1 2 3 4 5 6; do bounded 120 xcrun stapler staple "$1" && return 0; sleep $((try * 15)); done; return 1; }
-          sign --options runtime "$app"
+          entitlements=(); [ ! -f Entitlements.plist ] || entitlements=(--entitlements Entitlements.plist)
+          sign --options runtime ${entitlements[@]+"${entitlements[@]}"} "$app"
           codesign --verify --deep --strict "$app"
           ditto -c -k --keepParent "$app" "$RUNNER_TEMP/upload.zip"
           notarize "$RUNNER_TEMP/upload.zip"; staple "$app"
