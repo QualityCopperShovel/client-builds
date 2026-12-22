@@ -56,7 +56,9 @@ seconds and the 600-second bound fired before tests finished. One 4-core Intel
 machine was compiling three times and migrating a simulator in sequence.
 
 Validation now runs two parallel jobs on the chosen standard runner. `core` builds
-package tests (720 s), runs them (300 s) and builds the Release device app (360 s),
+package tests (720 s), runs them (600 s, streaming with `NSUnbufferedIO=YES` and
+`swift test --skip-build --verbose` so `macos-15-intel` fallback runs neither
+buffer silently nor time out at 300 s) and builds the Release device app (360 s),
 capped at 30 minutes. `simulator` discovers runtimes (30 s + 420 s), creates and
 boots the device (30 s + 60 s), builds for testing (540 s, overlapping migration),
 waits for readiness (300 s), installs (90 s + 30 s), runs UI tests (900 s) and keeps

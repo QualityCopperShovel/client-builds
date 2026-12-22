@@ -52,6 +52,15 @@ class ValidationBudgetTests(unittest.TestCase):
         script = 'capture_input() {\n  python3 x/run_with_timeout.py 15 "$@"\n}\ncapture_input a cmd\ncapture_input b cmd\nbounded 100 cmd\n'
         self.assertEqual(bounded_seconds(script), 15 * 2 + 100)
 
+    def test_core_tests_stream_output_and_allow_intel_fallback_budget(self):
+        step = next(step for step in jobs()['core']['steps']
+                    if step.get('name') == 'Test core contracts')
+        self.assertEqual(step.get('env', {}).get('NSUnbufferedIO'), 'YES')
+        self.assertIn('--verbose', step['run'])
+        bounds = [int(n) for n in DEADLINE.findall(step['run'])]
+        self.assertEqual(len(bounds), 1)
+        self.assertGreaterEqual(bounds[0], 600, 'macos-15-intel fallback needs >= 600s for 30 core tests')
+
 
 if __name__ == '__main__':
     unittest.main()

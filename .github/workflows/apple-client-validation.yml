@@ -68,7 +68,9 @@ jobs:
         run: python3 "$GITHUB_WORKSPACE/workflow/scripts/run_with_timeout.py" 720 swift build --build-tests
       - name: Test core contracts
         working-directory: native-client
-        run: python3 "$GITHUB_WORKSPACE/workflow/scripts/run_with_timeout.py" 300 swift test --skip-build
+        env:
+          NSUnbufferedIO: "YES"
+        run: python3 "$GITHUB_WORKSPACE/workflow/scripts/run_with_timeout.py" 600 swift test --skip-build --verbose
       - name: Build iPhone
         working-directory: native-client
         run: |
