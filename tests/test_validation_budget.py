@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-WORKFLOW = Path(__file__).resolve().parents[1] / '.github' / 'workflows' / 'apple-client-validation.yml'
+WORKFLOW = Path(__file__).resolve().parents[1] / '.github' / 'workflows' / 'apple-client-validation-worker.yml'
 # `python3 .../run_with_timeout.py 300 cmd` and the `bounded 300 cmd` shorthand defined in several steps.
 DEADLINE = re.compile(r'(?:run_with_timeout\.py"?|(?<![\w$])bounded)\s+(\d+)\b')
 # capture_input wraps one bounded call; each call site spends that bound once more.

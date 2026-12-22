@@ -29,6 +29,9 @@ concurrency:
 
 jobs:
   launch:
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/iphone-launch-check.yml
     with:
       source_commit: ${{ inputs.source_commit }}

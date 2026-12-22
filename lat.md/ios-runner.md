@@ -275,3 +275,26 @@ The main client's existing launch requirement is unchanged.
 The `xcode` input can select an installed toolchain before CoreSimulator starts.
 Caches include toolchain/runtime. This allows a matching Xcode/iOS pair when a
 new host Metal driver crashes an older simulator; empty still selects newest.
+
+## Five-minute arm64 queue fallback
+
+On Dec 22 run 51143121641 never acquired its arm64 launch runner; its retry
+requested the same exhausted pool. Validation run 51132787277 acquired Intel
+runners and passed core/device checks, with only the clipboard UI case failing.
+
+The public validation and launch entrypoints now coordinate isolated worker
+runs from Ubuntu. Each check prefers macos-15, observes runner assignment for
+300 seconds from the worker creation time, and cancels an unassigned child
+before dispatching the identical source inputs to macos-15-intel. Core and
+simulator have separate children so an active sibling is never cancelled.
+A runner observed at any sample disables fallback, including on test failure.
+Assignment during cancellation fails closed. Explicit Intel input bypasses the
+arm64 wait. Child links and decisions are in the parent job summaries; source
+receipts and native evidence stay in the linked worker artifacts. Only these
+coordinators need actions:write. TestFlight still reads launch / verdict.
+
+Intel validation records one named exclusion in its summary and screenshots
+artifact: test4ClipboardMenuPastesWithOneTap (failure 51132787277, arm64 pass
+50981038198). All remaining XCTest exits are fatal and arm64 runs the full suite.
+This records a platform-specific coverage gap, not a clipboard behavior pass.
+The app source and uploaded 0.42.7 binary are unchanged.
