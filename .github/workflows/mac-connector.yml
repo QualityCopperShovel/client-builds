@@ -1,0 +1,93 @@
+name: Mac connector
+# Builds, signs and notarizes the menu-bar connector from one private source commit (scripts/release_mac_connector.py).
+on:
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: Private source snapshot commit
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - uses: actions/checkout@v4
+        with:
+          repository: QualityCopperShovel/fairystack
+          ref: ${{ inputs.source_commit }}
+          ssh-key: ${{ secrets.FAIRYSTACK_SOURCE_KEY }}
+          persist-credentials: false
+          path: client
+      - name: Build for both processors
+        working-directory: client
+        run: |
+          xcrun swift build -c release --arch arm64 --arch x86_64
+          app="Excessive Code Connector.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" AppIcon.iconset
+          for size in 16 32 128 256 512; do
+            sips -z $size $size Resources/AppIcon.png --out "AppIcon.iconset/icon_${size}x${size}.png" >/dev/null
+            sips -z $((size * 2)) $((size * 2)) Resources/AppIcon.png --out "AppIcon.iconset/icon_${size}x${size}@2x.png" >/dev/null
+          done
+          iconutil -c icns AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
+          cp Resources/connector.pl "$app/Contents/Resources/"
+          cp "$(xcrun swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/ExcessiveCodeConnector" "$app/Contents/MacOS/"
+          cp Info.plist "$app/Contents/Info.plist"
+          lipo -archs "$app/Contents/MacOS/ExcessiveCodeConnector"
+      - name: Import signing identity
+        env:
+          P12: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/connector.keychain-db"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/connector.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security import "$RUNNER_TEMP/connector.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
+          rm -f "$RUNNER_TEMP/connector.p12"
+      - name: Sign, notarize and package
+        working-directory: client
+        env:
+          KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          KEY_P8: ${{ secrets.APPLE_NOTARY_PRIVATE_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          app="Excessive Code Connector.app"; name=Excessive-Code-Connector
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
+          key="$RUNNER_TEMP/AuthKey.p8"; printf '%s' "$KEY_P8" > "$key"
+          bounded() { python3 scripts/run_with_timeout.py "$@"; }
+          sign() { python3 "$GITHUB_WORKSPACE/scripts/codesign_with_retry.py" --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$@"; }
+          notarize() {
+            bounded 1000 xcrun notarytool submit "$1" --key "$key" --key-id "$KEY_ID" --issuer "$ISSUER" --wait --timeout 15m
+          }
+          staple() { for try in 1 2 3 4 5 6; do bounded 120 xcrun stapler staple "$1" && return 0; sleep $((try * 15)); done; return 1; }
+          sign --options runtime "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/upload.zip"
+          notarize "$RUNNER_TEMP/upload.zip"; staple "$app"
+          bounded 180 spctl --assess --type execute --verbose=2 "$app"
+          mkdir -p dist image; ditto -c -k --keepParent "$app" "dist/$name-$version.zip"; ditto "$app" "image/$app"
+          bounded 300 hdiutil create -volname "Excessive Code Connector" -srcfolder image -fs HFS+ -format UDZO -ov "dist/$name-$version.dmg"
+          sign "dist/$name-$version.dmg"; notarize "dist/$name-$version.dmg"; staple "dist/$name-$version.dmg"
+          bounded 180 spctl --assess --type open --context context:primary-signature --verbose=2 "dist/$name-$version.dmg"
+          rm -f "$key"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: connector-signed
+          path: client/dist/*
+          retention-days: 30
+      - if: always()
+        run: security delete-keychain "$RUNNER_TEMP/connector.keychain-db" || true
