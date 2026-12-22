@@ -179,6 +179,34 @@ messages, paths, arguments, environment, app content and identities are omitted.
 Flags describe matched error text, not a proved cause. This closes an evidence
 gap; it does not claim to fix the old install stall or prove native Back behavior.
 
+## Launch gate queue starvation
+
+[Run 50951893304](https://github.com/QualityCopperShovel/client-builds/actions/runs/50951893304)
+archived build 21897 in 142 seconds, then the upload's wait polled 15 minutes
+while the native Apple Silicon launch job stayed queued without a runner. The
+reusable workflow's `launch / verdict` depends on both `launch` and
+`retry_runner`, so an unassigned launch stalled the verdict and blocked the
+TestFlight upload. The retained job metadata shows the queued macos-15 job
+with no runner_id, matching an arm64 capacity shortage. The same label did not
+assign a Validate Apple client source job that cycle.
+
+The wait step for the launch verdict now records the `launch / launch` job
+status next to the verdict. After the launch job stays `queued` for more than
+12 minutes the step logs a warning and exits success. This routes the upload
+through the same path verdict already takes for a cancelled launch runner: the
+Intel build still uploads while the arm64 pool is short. The polling cap, the
+verdict job's own handling of app_check_failed, and the launch retry inside
+the reusable workflow are unchanged. Native Apple Silicon validation still
+runs whenever the pool returns.
+
+Verification remains on live GitHub. The 12-minute threshold sits above the
+observed queue latencies for passing TestFlight runs on 2026-12-20 and
+2026-12-21 (both started within 15 seconds), and below the 30-minute cap on
+the wait. A queue-starved launch job can still linger until GitHub's own
+24-hour pending-job limit releases it; the fairystack-ios-testflight
+concurrency group stays held until then. Operator cancellation remains the
+fastest recovery path if the pool returns during that window.
+
 ## Public relay handoff health
 
 [Run 42739322133](https://github.com/QualityCopperShovel/client-builds/actions/runs/42739322133)

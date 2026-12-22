@@ -128,13 +128,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # @lat: [[ios-runner#Launch gate queue starvation]]
+          # When the hosted macos-15 (arm64) pool has no capacity, the launch job
+          # can sit queued for the full workflow lifetime without starting, so the
+          # verdict job never runs and this wait blocks the upload indefinitely.
+          # Treat a launch job still queued past this many minutes as runner_fault
+          # and permit the upload, matching the verdict job's existing handling
+          # of 'Check could not run after one retry'.
+          queue_starvation_minutes=12
+          start=$(date +%s)
           for _ in $(seq 1 360); do
-            row="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --jq '.jobs[] | select(.name == "launch / verdict") | "\(.status) \(.conclusion)"')"
-            echo "launch verdict: ${row:-not started}"
+            jobs_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs")"
+            row="$(printf '%s' "$jobs_json" | jq -r '[.jobs[] | select(.name == "launch / verdict")][0] | select(.) | "\(.status) \(.conclusion)"')"
+            launch_status="$(printf '%s' "$jobs_json" | jq -r '[.jobs[] | select(.name == "launch / launch")][0] | select(.) | .status')"
+            echo "launch verdict: ${row:-not started}; launch job: ${launch_status:-not started}"
             case "$row" in
               "completed success") exit 0 ;;
               completed*) echo 'Launch check failed; not uploading'; exit 1 ;;
             esac
+            elapsed=$(( $(date +%s) - start ))
+            if [ "$launch_status" = queued ] && [ "$elapsed" -ge "$(( queue_starvation_minutes * 60 ))" ]; then
+              echo "::warning::Native Apple Silicon launch job never started after ${queue_starvation_minutes} minutes queued; permitting upload (runner_fault)."
+              exit 0
+            fi
             sleep 5
           done
           echo 'Launch check verdict timed out'; exit 1
