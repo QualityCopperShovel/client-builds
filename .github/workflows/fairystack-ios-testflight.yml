@@ -20,6 +20,9 @@ permissions:
   contents: read
   actions: read
 
+# The upload job narrows to its own permissions block so only it can cancel the
+# run; see the 'Release concurrency group' step and lat.md/ios-runner.md.
+
 concurrency:
   group: fairystack-ios-testflight
   cancel-in-progress: false
@@ -37,6 +40,11 @@ jobs:
     # The arm64 pool failed to assign a runner in run 41511969406.
     runs-on: macos-15-intel
     timeout-minutes: 60
+    permissions:
+      contents: read
+      # Needed for the final step to cancel the run when the native launch job
+      # stayed queued past the starvation guard. Scoped to this job only.
+      actions: write
     env:
       BUILD_NUMBER: ${{ inputs.build_number }}
     steps:
@@ -149,6 +157,9 @@ jobs:
             elapsed=$(( $(date +%s) - start ))
             if [ "$launch_status" = queued ] && [ "$elapsed" -ge "$(( queue_starvation_minutes * 60 ))" ]; then
               echo "::warning::Native Apple Silicon launch job never started after ${queue_starvation_minutes} minutes queued; permitting upload (runner_fault)."
+              # Signal to the final cleanup step that we tripped the starvation
+              # guard, so it only cancels the run on the starved path.
+              echo "LAUNCH_STARVED=1" >> "$GITHUB_ENV"
               exit 0
             fi
             sleep 5
@@ -208,3 +219,32 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/fairystack-ios.keychain-db" || true
           rm -f "$RUNNER_TEMP/asc-key.json"
           rm -f "$HOME"/Library/MobileDevice/Provisioning\ Profiles/*.mobileprovision "$HOME"/Library/Developer/Xcode/UserData/Provisioning\ Profiles/*.mobileprovision
+      - name: Release concurrency group if the native launch job stayed queued
+        # @lat: [[ios-runner#Launch gate queue starvation]]
+        # Only runs after a successful upload *and* when the wait step above
+        # tripped the starvation guard. A re-check with a short settle ensures
+        # the launch job did not just pick up a runner in the meantime: a
+        # launch check that is already running is never cancelled. When both
+        # samples still read queued, cancel the run so the concurrency group
+        # releases for the next release instead of waiting out GitHub's
+        # 24 hour pending-job limit.
+        if: ${{ success() && env.LAUNCH_STARVED == '1' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sample() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+              --jq '[.jobs[] | select(.name == "launch / launch")][0] | select(.) | .status'
+          }
+          first="$(sample)"
+          sleep 5
+          second="$(sample)"
+          echo "Launch job status samples: ${first:-unknown} -> ${second:-unknown}"
+          if [ "$first" = queued ] && [ "$second" = queued ]; then
+            echo "::warning::Native launch job never left the queue; cancelling the run so the next TestFlight release can start."
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null
+          else
+            echo "Launch job is no longer queued; leaving the run alone."
+          fi

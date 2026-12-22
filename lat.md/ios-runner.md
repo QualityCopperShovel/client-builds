@@ -202,10 +202,22 @@ runs whenever the pool returns.
 Verification remains on live GitHub. The 12-minute threshold sits above the
 observed queue latencies for passing TestFlight runs on 2026-12-20 and
 2026-12-21 (both started within 15 seconds), and below the 30-minute cap on
-the wait. A queue-starved launch job can still linger until GitHub's own
-24-hour pending-job limit releases it; the fairystack-ios-testflight
-concurrency group stays held until then. Operator cancellation remains the
-fastest recovery path if the pool returns during that window.
+the wait.
+
+When the guard trips, the upload now records `LAUNCH_STARVED=1` in the job
+environment. After the build receipt and signing-material steps complete, a
+final cleanup step samples the native launch job status twice with a short
+settle. When both samples still read `queued` and the upload succeeded, it
+cancels the run so the fairystack-ios-testflight concurrency group releases
+for the next release instead of waiting out GitHub's 24-hour pending-job
+limit. A launch job that picked up a runner between the samples is left
+alone: a running launch check is never cancelled.
+
+The cleanup step scopes `actions: write` to the upload job only. It is a
+best-effort cleanup (`continue-on-error: true`) so an API failure cannot
+mask a successful upload. The TestFlight IPA, the build receipt artifact and
+the launch-check artifact (when the native check did run) are all in place
+before cancellation.
 
 ## Public relay handoff health
 
