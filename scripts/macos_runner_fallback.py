@@ -12,6 +12,9 @@ import uuid
 from datetime import datetime, timezone
 
 QUEUE_SECONDS = 300
+# The launch check times the app against 2-second limits. Intel Macs failed it 7 times out of 7 on
+# Dec 22-23 while the same build opened normally on arm64, so wait longer for arm64 before settling.
+LAUNCH_QUEUE_SECONDS = 1500
 POLL_SECONDS = 10
 
 
@@ -73,7 +76,8 @@ def dispatch(base, workflow, inputs, runner):
 def wait(base, run, runner, clock=time.monotonic, sleep=time.sleep):
     path = f"{base}/runs/{run['id']}"
     created = datetime.fromisoformat(run['created_at'].replace('Z', '+00:00'))
-    deadline = clock() + max(0, QUEUE_SECONDS - (datetime.now(timezone.utc) - created).total_seconds())
+    limit = LAUNCH_QUEUE_SECONDS if os.environ.get('WORKER_WORKFLOW') == 'iphone-launch-worker.yml' else QUEUE_SECONDS
+    deadline = clock() + max(0, limit - (datetime.now(timezone.utc) - created).total_seconds())
     started = False
     while True:
         state = api(path)
@@ -98,7 +102,7 @@ def wait(base, run, runner, clock=time.monotonic, sleep=time.sleep):
             final = api(path + '/jobs?filter=latest&per_page=100')['jobs']
             if assigned(final):
                 raise RuntimeError('Mac acquired a runner during cancellation; inspect result before rerunning')
-            note('Arm64 had no runner after five minutes; retired its queued run and selecting Intel.')
+            note(f'Arm64 had no runner after {limit // 60} minutes; retired its queued run and selecting Intel.')
             return 'fallback'
         if state['status'] == 'completed':
             # A platform may terminate an unassigned job before our five-minute

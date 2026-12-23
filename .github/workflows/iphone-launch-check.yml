@@ -3,7 +3,7 @@ on:
   workflow_call:
     inputs:
       runner:
-        description: Preferred Mac runner; unassigned arm64 jobs fall back after five minutes
+        description: Preferred Mac runner; unassigned arm64 jobs fall back after 25 minutes
         required: false
         default: macos-15
         type: string
@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: Preferred Mac runner; unassigned arm64 jobs fall back after five minutes
+        description: Preferred Mac runner; unassigned arm64 jobs fall back after 25 minutes
         required: false
         default: macos-15
         type: string
@@ -55,7 +55,7 @@ permissions:
 jobs:
   launch:
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:

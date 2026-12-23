@@ -42,7 +42,7 @@ jobs:
     # @lat: [[ios-runner]]
     # The arm64 pool failed to assign a runner in run 41511969406.
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 105
     permissions:
       contents: read
       # Needed for the final step to cancel the run when the native launch job
@@ -148,7 +148,7 @@ jobs:
           # of 'Check could not run after one retry'.
           queue_starvation_minutes=12
           start=$(date +%s)
-          for _ in $(seq 1 360); do
+          for _ in $(seq 1 900); do  # Up to 25 minutes for an arm64 Mac, then the check itself.
             jobs_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs")"
             row="$(printf '%s' "$jobs_json" | jq -r '[.jobs[] | select(.name == "launch / verdict")][0] | select(.) | "\(.status) \(.conclusion)"')"
             launch_status="$(printf '%s' "$jobs_json" | jq -r '[.jobs[] | select(.name == "launch / launch")][0] | select(.) | .status')"
