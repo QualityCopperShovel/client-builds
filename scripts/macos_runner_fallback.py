@@ -19,16 +19,11 @@ def api(path, method='GET', body=None):
     command = ['gh', 'api', '--method', method, path]
     if body is not None:
         command += ['--input', '-']
-    # One retry: GitHub refused a dispatch once and the same request then worked (run 51463692389).
-    for last in (False, True):
-        result = subprocess.run(command, input=json.dumps(body) if body is not None else None,
-                                capture_output=True, text=True, timeout=30)
-        if not result.returncode:
-            break
+    result = subprocess.run(command, input=json.dumps(body) if body is not None else None,
+                            capture_output=True, text=True, timeout=30)
+    if result.returncode:
         print(f'GitHub API {method} {path} failed: {(result.stderr or result.stdout).strip()[:500]}', flush=True)
-        if last:
-            result.check_returncode()
-        time.sleep(POLL_SECONDS)
+        result.check_returncode()
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
@@ -123,6 +118,8 @@ def main():
         raise ValueError('Unsupported worker workflow')
     inputs = json.loads(os.environ['WORKER_INPUTS'])
     runner = inputs.pop('runner', None) or 'macos-15'
+    # A called workflow also sees its caller's inputs; the TestFlight upload's own one is refused by the worker.
+    inputs.pop('build_number', None)
     if runner not in ('macos-15', 'macos-15-intel'):
         raise ValueError('Unsupported runner')
     for selected in ([runner, 'macos-15-intel'] if runner == 'macos-15' else [runner]):
