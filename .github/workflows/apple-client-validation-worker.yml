@@ -92,8 +92,8 @@ jobs:
   simulator:
     if: inputs.check == 'simulator'
     runs-on: ${{ inputs.runner || 'macos-15' }}
-    # Exceeds the summed step deadlines below (about 43 minutes), so a slow step fails with its own log.
-    timeout-minutes: 45
+    # Exceeds the summed step deadlines below (about 49 minutes), so a slow step fails with its own log.
+    timeout-minutes: 52
     steps:
       - name: Check out validation helpers
         uses: actions/checkout@v4
@@ -189,7 +189,8 @@ jobs:
         env:
           DEVICE: ${{ steps.simulator.outputs.device }}
         run: |
-          python3 "$GITHUB_WORKSPACE/workflow/scripts/run_with_timeout.py" 540 xcodebuild -project "$APP_PROJECT" -scheme "$APP_SCHEME" -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath dd ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build-for-testing
+          # Intel fallback runners were still compiling at 9 minutes (run 51453407479).
+          python3 "$GITHUB_WORKSPACE/workflow/scripts/run_with_timeout.py" 900 xcodebuild -project "$APP_PROJECT" -scheme "$APP_SCHEME" -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath dd ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build-for-testing
       - name: Wait for simulator readiness
         working-directory: native-client
         env:
