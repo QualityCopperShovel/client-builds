@@ -19,6 +19,15 @@ def job(status='queued', conclusion=None, runner=0):
 
 
 class FallbackTests(unittest.TestCase):
+    def test_verdict_decides_only_when_a_mac_ran(self):
+        dropped = dict(job('completed', 'cancelled'), name='launch')
+        ran = dict(job('completed', 'success', runner=5), name='retry_runner')
+        verdict = lambda result: dict(job('completed', result, runner=9), name='verdict')
+        run = {'conclusion': 'failure'}
+        self.assertEqual(fallback.decided(run, [dropped, ran, verdict('success')]), 'success')
+        self.assertEqual(fallback.decided(run, [dropped, ran, verdict('failure')]), 'failure')
+        self.assertEqual(fallback.decided(run, [dropped, verdict('success')]), 'failure')
+
     def exercise(self, responses, runner='macos-15', age=0):
         now = datetime.now(timezone.utc).timestamp()
         run = {'id': 7, 'created_at': datetime.fromtimestamp(now-age, timezone.utc).isoformat()}

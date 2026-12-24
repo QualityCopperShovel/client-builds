@@ -43,6 +43,17 @@ def unassigned(jobs):
         for j in active)
 
 
+def decided(state, jobs):
+    """The launch worker's verdict job decides when a Mac really ran the check.
+
+    Its run still reads as failed when GitHub dropped the first job unassigned and
+    the retry reached a verdict (run 51468609925).
+    """
+    verdict = next((j for j in jobs if j.get('name') == 'verdict' and j['status'] == 'completed'), None)
+    macs = [j for j in jobs if j.get('name') != 'verdict']
+    return verdict['conclusion'] if verdict and assigned(macs) else state['conclusion']
+
+
 def note(message):
     print(message, flush=True)
     if os.environ.get('GITHUB_STEP_SUMMARY'):
@@ -110,8 +121,9 @@ def wait(base, run, runner, clock=time.monotonic, sleep=time.sleep):
             if runner == 'macos-15' and not started and unassigned(jobs):
                 sleep(POLL_SECONDS)
                 continue
-            note(f"Worker conclusion: {state['conclusion']}")
-            return state['conclusion']
+            conclusion = decided(state, jobs)
+            note(f"Worker conclusion: {conclusion}")
+            return conclusion
         sleep(POLL_SECONDS)
 
 
