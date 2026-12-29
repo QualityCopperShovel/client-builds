@@ -24,6 +24,10 @@ permissions:
 jobs:
   core:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WORKER_WORKFLOW: apple-client-validation-worker.yml
+      WORKER_STATE: .mac-worker.json
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
@@ -31,13 +35,19 @@ jobs:
           persist-credentials: false
       - name: Run check with bounded Mac queue wait
         env:
-          GH_TOKEN: ${{ github.token }}
-          WORKER_WORKFLOW: apple-client-validation-worker.yml
           WORKER_INPUTS: ${{ toJSON(inputs) }}
           WORKER_CHECK: core
         run: python3 scripts/macos_runner_fallback.py
+      - name: Retire unfinished owned Mac worker
+        if: ${{ always() }}
+        timeout-minutes: 4
+        run: python3 scripts/macos_runner_fallback.py --cleanup
   simulator:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WORKER_WORKFLOW: apple-client-validation-worker.yml
+      WORKER_STATE: .mac-worker.json
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
@@ -45,8 +55,10 @@ jobs:
           persist-credentials: false
       - name: Run check with bounded Mac queue wait
         env:
-          GH_TOKEN: ${{ github.token }}
-          WORKER_WORKFLOW: apple-client-validation-worker.yml
           WORKER_INPUTS: ${{ toJSON(inputs) }}
           WORKER_CHECK: simulator
         run: python3 scripts/macos_runner_fallback.py
+      - name: Retire unfinished owned Mac worker
+        if: ${{ always() }}
+        timeout-minutes: 4
+        run: python3 scripts/macos_runner_fallback.py --cleanup

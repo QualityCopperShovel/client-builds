@@ -7,9 +7,11 @@ without interrupting a sibling validation job that already acquired a runner.
 import json
 import os
 import subprocess
+import sys
 import time
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 QUEUE_SECONDS = 300
 # The launch check times the app against 2-second limits. Intel Macs failed it 7 times out of 7 on
@@ -61,8 +63,78 @@ def note(message):
             out.write(message + '\n\n')
 
 
+def save_worker(state):
+    """Persist ownership before dispatch so cancellation can recover an in-flight POST."""
+    if not os.environ.get('WORKER_STATE'):
+        return
+    path = Path(os.environ['WORKER_STATE'])
+    temporary = path.with_suffix('.tmp')
+    temporary.write_text(json.dumps(state))
+    temporary.replace(path)
+
+
+def cleanup(base, workflow, sleep=time.sleep):
+    """Retire only this job's unfinished child; never dispatch or remove evidence."""
+    path = Path(os.environ['WORKER_STATE'])
+    if not path.exists():
+        note('No worker dispatch recorded; nothing to retire.')
+        return 0
+    state = json.loads(path.read_text())
+    owner = {key: os.environ[key] for key in
+             ('GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_JOB')}
+    if state['owner'] != owner or state['workflow'] != workflow:
+        raise RuntimeError('Worker cleanup ownership mismatch; refusing cancellation')
+    request_id = state['request_id']
+    if not request_id.startswith(f"mac-check-{owner['GITHUB_RUN_ID']}-"):
+        raise RuntimeError('Worker request does not belong to this parent')
+    # A cancelled dispatch step may not have observed the accepted run yet.
+    # Match its unique persisted request, never all children of the parent.
+    for attempt in range(18):
+        if state.get('run_id'):
+            runs = [api(f"{base}/runs/{state['run_id']}")]
+        else:
+            runs = api(f'{base}/workflows/{workflow}/runs?event=workflow_dispatch&per_page=100')['workflow_runs']
+        matches = [run for run in runs if run['display_title'] == request_id and
+                   run['path'] == f'.github/workflows/{workflow}']
+        if len(matches) > 1:
+            raise RuntimeError('Ambiguous worker ownership; refusing cancellation')
+        if matches:
+            run = matches[0]
+            run_path = f"{base}/runs/{run['id']}"
+            # Resample even after listing: evidence may have completed meanwhile.
+            run = api(run_path)
+            if run['display_title'] != request_id or run['path'] != f'.github/workflows/{workflow}':
+                raise RuntimeError('Worker identity changed; refusing cancellation')
+            if run['status'] == 'completed':
+                note(f"Owned worker {run['id']} already completed ({run['conclusion']}); preserving evidence.")
+                return 0
+            try:
+                api(run_path + '/cancel', 'POST')
+            except subprocess.CalledProcessError:
+                # GitHub rejects cancel if the worker completed between GET and POST.
+                if api(run_path)['status'] != 'completed':
+                    raise
+            for _ in range(18):
+                if api(run_path)['status'] == 'completed':
+                    break
+                sleep(2)
+            else:
+                raise RuntimeError(f"Owned worker {run['id']} has not finished cancelling; inspect Actions")
+            note(f"Retired unfinished owned worker {run['id']}; logs and artifacts remain available.")
+            return 0
+        if state.get('run_id'):
+            raise RuntimeError('Recorded worker identity mismatch; refusing cancellation')
+        if attempt < 17:
+            sleep(POLL_SECONDS)
+    raise RuntimeError(f'Could not locate recorded worker {request_id}; inspect Actions')
+
+
 def dispatch(base, workflow, inputs, runner):
     request_id = f"mac-check-{os.environ['GITHUB_RUN_ID']}-{uuid.uuid4()}"
+    state = {'owner': {key: os.environ.get(key, '') for key in
+                       ('GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_JOB')},
+             'workflow': workflow, 'request_id': request_id}
+    save_worker(state)
     payload = dict(inputs, runner=runner, request_id=request_id)
     if os.environ.get('WORKER_CHECK'):
         payload['check'] = os.environ['WORKER_CHECK']
@@ -75,6 +147,7 @@ def dispatch(base, workflow, inputs, runner):
         matches = [r for r in runs if r['display_title'] == request_id]
         if len(matches) == 1:
             run = matches[0]
+            save_worker(dict(state, run_id=run['id']))
             if run['head_sha'] != os.environ['GITHUB_SHA']:
                 api(f"{base}/runs/{run['id']}/cancel", 'POST')
                 raise RuntimeError('Workflow ref changed during dispatch; rerun from the current revision')
@@ -132,6 +205,10 @@ def main():
     workflow = os.environ['WORKER_WORKFLOW']
     if workflow not in ('apple-client-validation-worker.yml', 'iphone-launch-worker.yml'):
         raise ValueError('Unsupported worker workflow')
+    if sys.argv[1:] == ['--cleanup']:
+        return cleanup(base, workflow)
+    if sys.argv[1:]:
+        raise ValueError('Unsupported arguments')
     inputs = json.loads(os.environ['WORKER_INPUTS'])
     runner = inputs.pop('runner', None) or 'macos-15'
     # A called workflow also sees its caller's inputs; the TestFlight upload's own one is refused by the worker.

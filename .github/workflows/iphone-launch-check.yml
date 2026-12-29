@@ -55,6 +55,10 @@ permissions:
 jobs:
   launch:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WORKER_WORKFLOW: iphone-launch-worker.yml
+      WORKER_STATE: .mac-worker.json
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -62,10 +66,12 @@ jobs:
           persist-credentials: false
       - name: Run launch check with bounded Mac queue wait
         env:
-          GH_TOKEN: ${{ github.token }}
-          WORKER_WORKFLOW: iphone-launch-worker.yml
           WORKER_INPUTS: ${{ toJSON(inputs) }}
         run: python3 scripts/macos_runner_fallback.py
+      - name: Retire unfinished owned Mac worker
+        if: ${{ always() }}
+        timeout-minutes: 4
+        run: python3 scripts/macos_runner_fallback.py --cleanup
   verdict:
     needs: launch
     if: ${{ !cancelled() }}
